@@ -1,28 +1,30 @@
 # PCOM – npm vulnerability training dataset
 
-Training data for predicting the **CVSS score of an npm package version one month ahead**.
+Predicts, for the highest semantic version of an npm package, the **probability that no new security advisory
+(GHSA) is published in the following 90 days**, separately for low, moderate, high, critical and unknown severity.
 Course: PCOM. Author: Quang Tu Dinh.
 
 ## Prediction function
 
 ```
-python predict.py input.csv output.csv            # expected counts, e.g. 0.2464
-python predict.py input.csv output.csv --integer  # rounded to whole numbers
+python predict.py input.csv output.csv            # probabilities of no advisory, e.g. 0.9755
 ```
 
 `input.csv` holds one or more records in the course record schema (`course_schema.py`, header row required;
-missing columns or cells are treated as NULL). `output.csv` holds one row per input row with the five
-`target_ghsa_<severity>_count_90d` columns. Standard library only, no network access, runs in well under a second.
+missing columns or cells are treated as NULL), usually several versions of one package. `output.csv` holds
+exactly one row with the five `target_ghsa_<severity>_count_90d` columns: the probability of no advisory in the
+next 90 days, for the highest semantic version in the input (version from `purl`; by publication date if no
+`purl` has a version). Standard library only, no network access, runs in well under a second.
 
-Model (pcom-entry-1): one LightGBM model with a Poisson objective per severity (`models/<severity>.json`,
+Model: one LightGBM model with a Poisson objective per severity (`models/<severity>.json`,
 trained by `train.py` on `data/training.csv`, features from `features.py`). Severities with too few
 positive training records (critical, unknown) or where the model does not beat the baselines use the
 historical-rate baseline: advisories in the 12 months before the version, scaled to 90 days
 (the lifetime rate when there were none in the last 12 months). Since round 1 the models are strongly
 regularised (at least 50 records per leaf, 150 trees, L2 = 10) to avoid over-extrapolating bursts of advisories.
 The models are stored as JSON tree dumps and evaluated in plain Python, so prediction needs no
-third-party package (importing LightGBM alone can exceed the 10-second limit on Windows). `--integer` outputs the median of the
-predicted Poisson distribution, the best whole number under absolute error.
+third-party package (importing LightGBM alone can exceed the 10-second limit on Windows). Each model predicts
+the expected number of advisories lambda; the output is the Poisson probability of none, exp(-lambda).
 
 ## Competition service (from pcom-entry-2)
 
@@ -30,8 +32,8 @@ predicted Poisson distribution, the best whole number under absolute error.
 
 * `GET /health` -> `{"health": "up"}`
 * `POST /predict` with `{"testdata_download_endpoint": ..., "prediction_upload_endpoint": ...}`: downloads the
-  input CSV (several rows = versions of one package), predicts for the latest version with `predict.py`, and
-  uploads a one-row CSV with the five target columns.
+  input CSV (several rows = versions of one package) and uploads the same one-row CSV as `predict.py`
+  (probabilities of no advisory for the highest semantic version).
 
 ```
 docker build -t pcom-api .

@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """PCOM prediction function.
 
-Usage:  python predict.py input.csv output.csv [--integer]
+Usage:  python predict.py input.csv output.csv
 
-input.csv  : one or more records in the course record schema (header row required)
-output.csv : one row per input row with the five target_ghsa_*_count_90d columns
---integer  : output whole numbers (the median of the predicted Poisson distribution)
+input.csv  : records in the course record schema (header row required), usually several
+             versions of one package
+output.csv : exactly one row with the five target_ghsa_*_count_90d columns, holding for each
+             severity the PROBABILITY THAT NO advisory is published in the 90 days, for the
+             highest semantic version in the input (taken from purl; by publication date if no
+             purl has a parsable version)
 
+Each model predicts the expected count lambda; with a Poisson model P(no advisory) = exp(-lambda).
 Model per severity: the LightGBM Poisson model in models/<severity>.json if train.py saved one
 (evaluated here in plain Python, no LightGBM import needed),
 otherwise the historical-rate baseline = advisories in the last 12 months (ghsa_<sev>_count_M0..M11)
 scaled to 90 days, falling back to the lifetime rate when that is zero. If a model file is unreadable or a row
 cannot be processed, the baseline (or 0) is used, so a prediction is always produced.
 """
-import csv, json, math, os, sys
+import csv, json, math, os, re, sys
+from urllib.parse import unquote
 from datetime import datetime
 from course_schema import MONTHS, SEVERITIES, TARGET_COLUMNS
 
@@ -101,26 +106,51 @@ def predict_row(row, models):
     return out
 
 
-def poisson_median(lam):
-    """Median of Poisson(lam): the best whole number under absolute error."""
-    return 0 if lam <= 0 else max(0, math.floor(lam + 1 / 3 - 0.02 / lam))
+SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$")
+
+
+def purl_version(row):
+    """Sortable semver tuple from the purl (pkg:npm/name@1.2.3), or None. A release sorts above its prereleases."""
+    v = unquote((row.get("purl") or "").rsplit("@", 1)[-1].split("?")[0].split("#")[0]).strip()
+    m = SEMVER.match(v)
+    if not m:
+        return None
+    pre = m.group(4)
+    # shortcut: prerelease ids compared as plain strings, fine for choosing the highest version
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), 1 if pre is None else 0, pre or "")
+
+
+def select_version(rows):
+    """The row of the highest semantic version; by publication date when no purl has a version. None if empty."""
+    if not rows:
+        return None
+    indexed = list(enumerate(rows))
+    versioned = [(purl_version(r), i, r) for i, r in indexed if purl_version(r)]
+    if versioned:
+        return max(versioned, key=lambda t: (t[0], (t[2].get("published_at") or "").strip(), t[1]))[2]
+    return max(indexed, key=lambda t: ((t[1].get("published_at") or "").strip(), t[0]))[1]
+
+
+def prob_none(pred):
+    """Expected counts -> probability of no advisory per column: Poisson P(0) = exp(-lambda)."""
+    return {c: round(math.exp(-v), 4) for c, v in pred.items()}
+
+
+def predict_csv_rows(rows, models):
+    """Input records -> the one output row (probabilities of no advisory)."""
+    return prob_none(predict_row(select_version(rows) or {}, models))  # empty input: model prior
 
 
 def main(argv):
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 2:
+    if len(argv) != 2:
         sys.exit(__doc__)
-    integer = "--integer" in argv
-    models = load_models()
-    with open(args[0], newline="", encoding="utf-8-sig") as f:
+    with open(argv[0], newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
-    with open(args[1], "w", newline="", encoding="utf-8") as f:
+    with open(argv[1], "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=TARGET_COLUMNS)
         w.writeheader()
-        for row in rows:
-            pred = predict_row(row, models)
-            w.writerow({c: poisson_median(v) if integer else round(v, 4) for c, v in pred.items()})
-    print(f"wrote {len(rows)} prediction(s) to {args[1]}")
+        w.writerow(predict_csv_rows(rows, load_models()))
+    print(f"wrote the prediction for {len(rows)} input row(s) to {argv[1]}")
 
 
 if __name__ == "__main__":
