@@ -3,7 +3,7 @@
 GET  /health   -> {"health": "up"}
 POST /predict  {"testdata_download_endpoint": ..., "prediction_upload_endpoint": ...}
      downloads the input CSV (several rows = versions of one package), and uploads a one-row CSV with
-     the five target_ghsa_*_count_90d columns: the probability of no advisory per severity for the
+     the five target_ghsa_*_count_90d columns: the expected number of advisories per severity for the
      highest semantic version (see predict.py).
 
 Run:  python main.py    (or: uvicorn main:app --host 0.0.0.0 --port 8000)

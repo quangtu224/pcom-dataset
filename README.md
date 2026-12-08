@@ -1,19 +1,19 @@
 # PCOM – npm vulnerability training dataset
 
-Predicts, for the highest semantic version of an npm package, the **probability that no new security advisory
-(GHSA) is published in the following 90 days**, separately for low, moderate, high, critical and unknown severity.
+Predicts, for the highest semantic version of an npm package, the **expected number of new security advisories
+(GHSA) published in the following 90 days**, separately for low, moderate, high, critical and unknown severity.
 Course: PCOM. Author: Quang Tu Dinh.
 
 ## Prediction function
 
 ```
-python predict.py input.csv output.csv            # probabilities of no advisory, e.g. 0.9755
+python predict.py input.csv output.csv            # expected advisory counts, e.g. 0.2464
 ```
 
 `input.csv` holds one or more records in the course record schema (`course_schema.py`, header row required;
 missing columns or cells are treated as NULL), usually several versions of one package. `output.csv` holds
-exactly one row with the five `target_ghsa_<severity>_count_90d` columns: the probability of no advisory in the
-next 90 days, for the highest semantic version in the input (version from `purl`; by publication date if no
+exactly one row with the five `target_ghsa_<severity>_count_90d` columns: the expected number of advisories in
+the next 90 days, for the highest semantic version in the input (version from `purl`; by publication date if no
 `purl` has a version). Standard library only, no network access, runs in well under a second.
 
 Model: one LightGBM model with a Poisson objective per severity (`models/<severity>.json`,
@@ -24,7 +24,8 @@ historical-rate baseline: advisories in the 12 months before the version, scaled
 regularised (at least 50 records per leaf, 150 trees, L2 = 10) to avoid over-extrapolating bursts of advisories.
 The models are stored as JSON tree dumps and evaluated in plain Python, so prediction needs no
 third-party package (importing LightGBM alone can exceed the 10-second limit on Windows). Each model predicts
-the expected number of advisories lambda; the output is the Poisson probability of none, exp(-lambda).
+the expected number of advisories lambda, the best prediction under the competition's squared-error score (RSE).
+Round 4 used the Poisson probability of no advisory, exp(-lambda), instead and scored much worse (RSE 3.26 vs 0.34).
 
 ## Competition service (from pcom-entry-2)
 
@@ -33,7 +34,7 @@ the expected number of advisories lambda; the output is the Poisson probability 
 * `GET /health` -> `{"health": "up"}`
 * `POST /predict` with `{"testdata_download_endpoint": ..., "prediction_upload_endpoint": ...}`: downloads the
   input CSV (several rows = versions of one package) and uploads the same one-row CSV as `predict.py`
-  (probabilities of no advisory for the highest semantic version).
+  (expected advisory counts for the highest semantic version).
 
 ```
 docker build -t pcom-api .

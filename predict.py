@@ -6,11 +6,10 @@ Usage:  python predict.py input.csv output.csv
 input.csv  : records in the course record schema (header row required), usually several
              versions of one package
 output.csv : exactly one row with the five target_ghsa_*_count_90d columns, holding for each
-             severity the PROBABILITY THAT NO advisory is published in the 90 days, for the
-             highest semantic version in the input (taken from purl; by publication date if no
-             purl has a parsable version)
-
-Each model predicts the expected count lambda; with a Poisson model P(no advisory) = exp(-lambda).
+             severity the EXPECTED NUMBER of new advisories in the next 90 days, for the highest
+             semantic version in the input (taken from purl; by publication date if no purl has a
+             parsable version). The expected value is the best prediction under squared error (RSE).
+             The probability of no advisory would be exp(-expected count) under the Poisson model.
 Model per severity: the LightGBM Poisson model in models/<severity>.json if train.py saved one
 (evaluated here in plain Python, no LightGBM import needed),
 otherwise the historical-rate baseline = advisories in the last 12 months (ghsa_<sev>_count_M0..M11)
@@ -131,14 +130,10 @@ def select_version(rows):
     return max(indexed, key=lambda t: ((t[1].get("published_at") or "").strip(), t[0]))[1]
 
 
-def prob_none(pred):
-    """Expected counts -> probability of no advisory per column: Poisson P(0) = exp(-lambda)."""
-    return {c: round(math.exp(-v), 4) for c, v in pred.items()}
-
-
 def predict_csv_rows(rows, models):
-    """Input records -> the one output row (probabilities of no advisory)."""
-    return prob_none(predict_row(select_version(rows) or {}, models))  # empty input: model prior
+    """Input records -> the one output row (expected advisory counts)."""
+    pred = predict_row(select_version(rows) or {}, models)  # empty input: model prior
+    return {c: round(v, 4) for c, v in pred.items()}
 
 
 def main(argv):
